@@ -62,9 +62,10 @@ function snapshot(root: HTMLElement, scrollY: number, alreadyCopied = false): HT
   copy.style.left = "0";
   copy.style.right = "0";
   copy.style.top = `${-scrollY}px`;
-  // O cabeçalho é "sticky": na cópia (que não rola) ele ficaria fora da tela.
-  const header = copy.querySelector("header");
-  if (header) (header as HTMLElement).style.transform = `translateY(${scrollY}px)`;
+  // O cabeçalho (e o mês da linha do tempo) são "sticky": a camada tem
+  // overflow hidden, então eles grudam no topo dela sozinhos, como na tela real.
+  // Não empurre o cabeçalho com transform: ele sairia da tela (era a "piscada"
+  // ao tocar com a lista rolada).
   layer.append(copy);
   return layer;
 }
@@ -76,6 +77,10 @@ export function NavTransition() {
   const search = useSearchParams()?.toString() ?? "";
   const route = `${pathname}?${search}`;
   const lastPath = useRef(pathname);
+  const lastRoute = useRef(route);
+  // Rolagem de cada tela ao sair dela: no voltar do celular o navegador devolve
+  // a lista onde estava, mas só depois deste efeito; a cópia precisa já entrar ali.
+  const scrollOf = useRef(new Map<string, number>());
   const pending = useRef<{ dir: "frente" | "volta"; old: HTMLElement; at: number } | null>(null);
   const firstRender = useRef(true);
 
@@ -88,6 +93,7 @@ export function NavTransition() {
       const dir = directionOf(lastPath.current, toPath);
       const root = document.getElementById(ROOT_ID);
       if (!dir || !root) return;
+      scrollOf.current.set(lastRoute.current, window.scrollY);
       pending.current = { dir, old: snapshot(root, window.scrollY), at: Date.now() };
     }
 
@@ -112,22 +118,31 @@ export function NavTransition() {
     if (firstRender.current) {
       firstRender.current = false;
       lastPath.current = pathname;
+      lastRoute.current = route;
       return;
     }
     const from = lastPath.current;
+    const fromRoute = lastRoute.current;
     lastPath.current = pathname;
+    lastRoute.current = route;
     let p = pending.current;
     pending.current = null;
     const pop = (window as { __klinPop?: { el: HTMLElement; y: number; at: number } }).__klinPop;
     delete (window as { __klinPop?: unknown }).__klinPop;
-    if (pop && Date.now() - pop.at < PENDING_MAX_MS && !reduceMotion()) {
-      const dir = directionOf(from, pathname);
+    let restoreY: number | null = null;
+    if (pop && Date.now() - pop.at < PENDING_MAX_MS) {
+      scrollOf.current.set(fromRoute, pop.y);
+      restoreY = scrollOf.current.get(route) ?? null;
+      const dir = reduceMotion() ? null : directionOf(from, pathname);
       if (dir) p = { dir, old: snapshot(pop.el, pop.y, true), at: pop.at };
     }
     if (!p || Date.now() - p.at > PENDING_MAX_MS || from === pathname) return;
     const root = document.getElementById(ROOT_ID);
     if (!root) return;
 
+    // Voltar do celular: põe a tela já na rolagem em que a pessoa a deixou (o
+    // navegador faria o mesmo logo depois; a cópia entraria no topo e pularia).
+    if (restoreY !== null) window.scrollTo(0, restoreY);
     const incoming = snapshot(root, window.scrollY);
     const outgoing = p.old;
     const stage = document.createElement("div");
