@@ -489,13 +489,13 @@ export function startStatic(dir, port) {
     if (p.endsWith("/")) p += "index.html";
     try {
       const data = await readFile(join(dir, p));
-      // Versão da publicação (o GitHub Pages manda ETag): o teste muda state.siteVersion para simular uma nova.
-      res.writeHead(200, { "Content-Type": TYPES[extname(p)] || "application/octet-stream", ETag: `"v${state.siteVersion ?? 1}"` });
+      // Igual ao GitHub Pages: ETag da publicação e max-age=600: o teste muda state.siteVersion para simular uma nova.
+      res.writeHead(200, { "Content-Type": TYPES[extname(p)] || "application/octet-stream", ETag: `"v${state.siteVersion ?? 1}"`, "Cache-Control": "max-age=600" });
       res.end(data);
     } catch {
       try {
         const d = await readFile(join(dir, p, "index.html"));
-        res.writeHead(200, { "Content-Type": TYPES[".html"], ETag: `"v${state.siteVersion ?? 1}"` });
+        res.writeHead(200, { "Content-Type": TYPES[".html"], ETag: `"v${state.siteVersion ?? 1}"`, "Cache-Control": "max-age=600" });
         res.end(d);
       } catch {
         res.writeHead(404);

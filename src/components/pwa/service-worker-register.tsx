@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { withBase } from "@/lib/base-path";
+import { checkForUpdate } from "@/lib/app-update";
 // Escuta o aviso de instalação do navegador desde a abertura do app.
 import "@/lib/install";
 
@@ -44,6 +45,30 @@ export function ServiceWorkerRegister() {
       window.removeEventListener("keydown", touch, { capture: true });
       navigator.serviceWorker.removeEventListener("message", onMessage);
     };
+  }, []);
+
+  // O app instalado volta do segundo plano sem recarregar a página: nenhuma
+  // navegação passa pelo sw.js, então ninguém perceberia a publicação nova.
+  // Ao voltar (depois de 30 s fora, no máximo 1 vez por minuto), pergunta ao
+  // sw.js; se houver, ele avisa as telas e aparece "Atualizar".
+  useEffect(() => {
+    if (!("serviceWorker" in navigator)) return;
+    let hiddenAt = 0;
+    let lastCheck = 0;
+    const onVisibility = () => {
+      if (document.visibilityState === "hidden") {
+        hiddenAt = Date.now();
+        return;
+      }
+      const now = Date.now();
+      if (!hiddenAt || now - hiddenAt < 30_000 || now - lastCheck < 60_000) return;
+      lastCheck = now;
+      void checkForUpdate({ silent: true }).then((r) => {
+        if (r === "nova") setUpdate(true);
+      });
+    };
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => document.removeEventListener("visibilitychange", onVisibility);
   }, []);
 
   useEffect(() => {

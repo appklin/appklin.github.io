@@ -20,24 +20,44 @@ export function buildLabel(): string {
   return formatBuild(process.env.NEXT_PUBLIC_BUILD_TIME);
 }
 
+/** Espera o sw.js novo assumir (ele chama skipWaiting + clients.claim), até 10 s. */
+function untilActivated(worker: ServiceWorker): Promise<void> {
+  return new Promise((resolve) => {
+    if (worker.state === "activated") return resolve();
+    const timer = window.setTimeout(resolve, ANSWER_TIMEOUT_MS);
+    worker.addEventListener("statechange", () => {
+      if (worker.state === "activated" || worker.state === "redundant") {
+        window.clearTimeout(timer);
+        resolve();
+      }
+    });
+  });
+}
+
 /**
  * "nova": há versão nova, já baixada; recarregue. "atual": nada mudou.
  * "offline": sem rede. Sem Service Worker (ou um antigo que não responde),
  * devolve "nova": recarregar busca o site na rede, que é o que se quer.
+ * `silent` (checagem automática ao voltar ao app): nesses casos incertos, "atual".
  */
-export async function checkForUpdate(): Promise<UpdateCheck> {
-  if (typeof navigator === "undefined" || !("serviceWorker" in navigator)) return "nova";
+export async function checkForUpdate({ silent = false } = {}): Promise<UpdateCheck> {
+  const unsure: UpdateCheck = silent ? "atual" : "nova";
+  if (typeof navigator === "undefined" || !("serviceWorker" in navigator)) return unsure;
   if (!navigator.onLine) return "offline";
   const reg = await navigator.serviceWorker.getRegistration().catch(() => undefined);
   // O próprio sw.js também pode ter mudado: a versão nova se instala e assume sozinha.
   await reg?.update().catch(() => {});
-  if (reg?.installing || reg?.waiting) return "nova";
+  const incoming = reg?.installing ?? reg?.waiting;
+  if (incoming) {
+    await untilActivated(incoming);
+    return "nova";
+  }
   const sw = navigator.serviceWorker.controller;
-  if (!sw) return "nova";
+  if (!sw) return unsure;
 
   return new Promise<UpdateCheck>((resolve) => {
     const channel = new MessageChannel();
-    const timer = window.setTimeout(() => resolve("nova"), ANSWER_TIMEOUT_MS);
+    const timer = window.setTimeout(() => resolve(unsure), ANSWER_TIMEOUT_MS);
     channel.port1.onmessage = (e: MessageEvent) => {
       window.clearTimeout(timer);
       const data = e.data as { ok?: boolean; nova?: boolean } | null;

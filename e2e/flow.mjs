@@ -749,6 +749,9 @@ try {
   await Promise.all([page.waitForEvent("load", { timeout: 15000 }), page.click("#tela button:has-text('Atualizar o app')")]);
   await page.locator("#tela nav[aria-label='Notificações']").waitFor();
   if (await page.evaluate(() => window.__semRecarregar)) throw new Error("Atualizar o app com versão nova deveria recarregar");
+  // O cache HTTP do navegador (max-age=600) não pode devolver a página antiga ao baixar a nova.
+  const cachedTag = await page.evaluate(async () => (await caches.match(location.origin + "/"))?.headers.get("etag"));
+  if (cachedTag !== "\"v2\"") throw new Error("página guardada depois de atualizar é a antiga: " + cachedTag);
   // O push logo a seguir precisa do Service Worker de novo no controle da página recarregada.
   await page.waitForFunction(() => navigator.serviceWorker.controller !== null, null, { timeout: 10000 });
   step("Ajustes: Atualizar o app (já na mais recente avisa; publicação nova baixa e recarrega)");

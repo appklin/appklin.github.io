@@ -42,7 +42,7 @@ self.addEventListener("install", (event) => {
   event.waitUntil(
     caches
       .open(CACHE_VERSION)
-      .then((cache) => cache.addAll([...APP_PAGES.map(inScope), inScope("manifest.webmanifest"), inScope("icons/icon-192.png")]))
+      .then((cache) => cache.addAll([...APP_PAGES.map(inScope), inScope("manifest.webmanifest"), inScope("icons/icon-192.png")].map((u) => fresh(u, "reload"))))
       .catch(() => {}) // sem rede na instalação: o cache se forma com o uso
       .then(() => self.skipWaiting()),
   );
@@ -89,6 +89,18 @@ function versionOf(res) {
 }
 
 /**
+ * Pedido que passa por cima do cache HTTP do navegador. O GitHub Pages manda
+ * "max-age=600": sem isso, por 10 min depois de cada abertura o fetch devolvia
+ * a página antiga (mesmo ETag = "nada mudou") e, pior, ao baixar a versão nova
+ * guardava de novo a antiga. "no-cache" pergunta ao servidor (com ETag: barato);
+ * "reload" baixa inteira.
+ */
+function fresh(input, mode = "no-cache") {
+  // De um Request, mantém os cabeçalhos (os pedidos de dados do Next); "navigate" vira "same-origin".
+  return typeof input === "string" ? new Request(input, { cache: mode, credentials: "same-origin" }) : new Request(input, { cache: mode, mode: "same-origin" });
+}
+
+/**
  * Publicação nova detectada: baixa de novo as páginas do app, joga fora os
  * dados de navegação guardados (são da versão antiga) e avisa as telas
  * abertas, que mostram "Atualizar" (ou recarregam sozinhas logo na abertura).
@@ -101,7 +113,7 @@ function newVersionFound() {
       const path = new URL(req.url).pathname;
       if (!path.includes("/_next/static/") && !path.includes("/icons/")) await cache.delete(req);
     }
-    await cache.addAll(APP_PAGES.map(inScope)).catch(() => {});
+    await cache.addAll(APP_PAGES.map((p) => fresh(inScope(p), "reload"))).catch(() => {});
     const windows = await self.clients.matchAll({ type: "window" });
     for (const client of windows) client.postMessage({ type: "klin:nova-versao" });
   })().finally(() => {
@@ -115,7 +127,7 @@ async function staleWhileRevalidate(event) {
   const key = pageKey(request);
   const cache = await caches.open(CACHE_VERSION);
   const cached = await cache.match(key);
-  const network = fetch(request)
+  const network = fetch(fresh(request))
     .then(async (res) => {
       if (res.ok && res.type === "basic") {
         const changed = cached && request.mode === "navigate" && versionOf(cached) && versionOf(res) && versionOf(cached) !== versionOf(res);
@@ -130,8 +142,8 @@ async function staleWhileRevalidate(event) {
     event.waitUntil(network); // atualiza sem fazer a pessoa esperar
     return cached;
   }
-  const fresh = await network;
-  if (fresh) return fresh;
+  const res = await network;
+  if (res) return res;
   if (request.mode === "navigate") {
     const home = await cache.match(inScope("")); // offline e página nunca aberta: abre o início
     if (home) return home;
@@ -153,7 +165,7 @@ self.addEventListener("message", (event) => {
     (async () => {
       try {
         const key = inScope("");
-        const res = await fetch(key, { cache: "no-store" });
+        const res = await fetch(fresh(key, "no-store"));
         if (!res.ok) throw new Error("status " + res.status);
         const cache = await caches.open(CACHE_VERSION);
         const cached = await cache.match(key);
