@@ -11,6 +11,7 @@ import { Spinner } from "@/components/ui/spinner";
 import { Switch } from "@/components/ui/switch";
 import { useConfirm } from "@/components/ui/confirm";
 import { PushPrompt } from "./push-prompt";
+import { StockCard } from "./stock-card";
 import { useNow } from "@/hooks/use-now";
 import { adherence } from "@/lib/doses";
 import { formatDateTime, formatDoseTime, scheduleText } from "@/lib/labels";
@@ -119,6 +120,8 @@ export function MedicationDetail() {
         ) : null}
       </section>
 
+      <StockCard medication={m} now={now} onChanged={() => screen.refresh()} />
+
       {m.is_active && m.notifications_enabled ? <PushPrompt /> : null}
 
       <section className="rounded-2xl border border-zinc-200 bg-white p-4 dark:border-zinc-800 dark:bg-zinc-900">
@@ -183,7 +186,7 @@ export function MedicationDetail() {
           href={`/medicamentos/editar/?id=${m.id}`}
           className="flex-1 rounded-xl bg-teal-700 px-4 py-3 text-center font-medium text-white hover:bg-teal-800"
         >
-          Editar horários
+          Editar
         </Link>
         {m.is_active ? (
           <button

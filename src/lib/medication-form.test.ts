@@ -14,6 +14,11 @@ const base: MedicationFormValues = {
   startsAt: "2026-11-18T08:00",
   durationDays: "7",
   notificationsEnabled: true,
+  stockEnabled: false,
+  stockQty: "",
+  stockUnit: "comprimido",
+  doseQty: "1",
+  alertDays: 5,
 };
 
 test("horários fixos: ordena, começa à meia-noite local e guarda o fuso", () => {
@@ -66,4 +71,15 @@ test("normalizeTimes e toDateTimeLocal", () => {
   assert.deepEqual(normalizeTimes(["20:00", "08:00", "08:00", "99:00"]), ["08:00", "20:00"]);
   const d = new Date(2026, 10, 18, 9, 5);
   assert.equal(toDateTimeLocal(d), "2026-11-18T09:05");
+});
+
+test("estoque: opcional; com controle, quantidade e dose validadas", () => {
+  const off = validateMedicationForm(base, SP, Date.parse("2026-11-10T12:00:00Z"));
+  assert.ok(off.ok && off.value.stock_qty === null);
+  const on = validateMedicationForm({ ...base, stockEnabled: true, stockQty: "28", stockUnit: "capsula", doseQty: "0,5", alertDays: 7 }, SP, Date.parse("2026-11-10T12:00:00Z"));
+  assert.ok(on.ok);
+  if (on.ok) assert.deepEqual([on.value.stock_qty, on.value.stock_unit, on.value.dose_qty, on.value.stock_alert_days], [28, "capsula", 0.5, 7]);
+  const bad = validateMedicationForm({ ...base, stockEnabled: true, stockQty: "", doseQty: "0" }, SP);
+  assert.ok(!bad.ok);
+  if (!bad.ok) assert.deepEqual(Object.keys(bad.errors).sort(), ["doseQty", "stockQty"]);
 });

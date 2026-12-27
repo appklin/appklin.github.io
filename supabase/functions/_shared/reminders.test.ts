@@ -61,3 +61,18 @@ test("lembrete da agenda: discreto por padrão, detalhado com nome e local, hoje
   assert.equal(detailed.title, "Klin · daqui a pouco");
   assert.equal(whenText("2026-11-25T11:00:00.000Z", now, "Fuso/Inexistente"), "25/11 às 08:00");
 });
+
+test("estoque acabando: discreto por padrão; detalhado com nome, quantidade e dias", async () => {
+  const { lowStockPayload, qtyText, DISCREET_STOCK_BODY } = await import("./reminders.ts");
+  const base = { medication_id: "m1", user_id: "u1", name: "Losartana", stock_qty: "6.0", stock_unit: "comprimido", days_left: "3.0", privacy: "discreet" as const };
+  const d = lowStockPayload(base);
+  assert.equal(d.body, DISCREET_STOCK_BODY);
+  assert.ok(!JSON.stringify(d).includes("Losartana"));
+  assert.equal(d.url, "medicamentos/detalhe/?id=m1");
+  assert.equal(d.tag, "estoque-m1");
+  assert.equal(lowStockPayload({ ...base, privacy: "detailed" }).body, "Losartana está acabando: restam 6 comprimidos (cerca de 3 dias).");
+  assert.equal(lowStockPayload({ ...base, privacy: "detailed", stock_qty: 1, days_left: 0.5 }).body, "Losartana está acabando: restam 1 comprimido (menos de 1 dia).");
+  assert.equal(lowStockPayload({ ...base, privacy: "detailed", stock_qty: 0, days_left: 0 }).body, "Losartana: o estoque acabou. Hora de comprar mais.");
+  assert.equal(qtyText(2.5, "ml"), "2,5 ml");
+  assert.equal(qtyText(3, "capsula"), "3 cápsulas");
+});

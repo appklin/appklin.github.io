@@ -59,6 +59,11 @@ export interface Medication {
   source: "ai" | "manual";
   is_active: boolean;
   notifications_enabled: boolean;
+  /** Estoque (ver lib/stock.ts): null = sem controle. O PostgREST manda numeric como número. */
+  stock_qty?: number | null;
+  stock_unit?: string;
+  dose_qty?: number;
+  stock_alert_days?: number;
 }
 
 /** Remédio citado sem intervalo: a IA não criou, o usuário completa. */

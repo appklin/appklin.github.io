@@ -10,7 +10,7 @@ function dosesChanged() {
 }
 
 const COLUMNS =
-  "id, record_id, name, dosage, instructions, interval_hours, schedule_type, dose_times, timezone, duration_days, starts_at, ends_at, next_dose_at, source, is_active, notifications_enabled";
+  "id, record_id, name, dosage, instructions, interval_hours, schedule_type, dose_times, timezone, duration_days, starts_at, ends_at, next_dose_at, source, is_active, notifications_enabled, stock_qty, stock_unit, dose_qty, stock_alert_days";
 
 export async function listMedications(): Promise<Medication[]> {
   const { data, error } = await getSupabase()
@@ -67,6 +67,20 @@ export async function saveMedication(input: MedicationInput, id?: string, record
   if (error || !data) throw new UserFacingError("Não foi possível cadastrar o remédio.");
   dosesChanged();
   return data.id as string;
+}
+
+/** "Comprei mais": soma no banco (não perde a dose marcada ao mesmo tempo em outro aparelho). */
+export async function addStock(id: string, qty: number): Promise<void> {
+  const { error } = await getSupabase().rpc("add_medication_stock", { p_id: id, p_qty: qty });
+  if (error) throw new UserFacingError("Não foi possível atualizar o estoque.");
+  dosesChanged();
+}
+
+/** "Contei e tenho": troca a quantidade em casa. */
+export async function setStock(id: string, qty: number): Promise<void> {
+  const { error } = await getSupabase().from("medications").update({ stock_qty: qty }).eq("id", id);
+  if (error) throw new UserFacingError("Não foi possível atualizar o estoque.");
+  dosesChanged();
 }
 
 export type DoseAction = "taken" | "skipped";

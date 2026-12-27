@@ -449,6 +449,113 @@ create trigger medication_logs_advance_schedule
   for each row execute function public.medication_logs_advance_schedule();
 
 -- ---------------------------------------------------------------------
+-- 5b. Estoque de remédios (opcional por remédio)
+-- stock_qty null = sem controle. A cada dose TOMADA, o gatilho tira dose_qty
+-- do estoque (nunca abaixo de zero). stock_notified_at = aviso de "acabando"
+-- já enviado; volta a null quando a pessoa repõe (ou muda a dose/o aviso).
+-- ---------------------------------------------------------------------
+alter table public.medications add column if not exists stock_qty numeric(8, 1);
+alter table public.medications add column if not exists stock_unit text not null default 'comprimido';
+alter table public.medications add column if not exists dose_qty numeric(6, 2) not null default 1;
+alter table public.medications add column if not exists stock_alert_days integer not null default 5;
+alter table public.medications add column if not exists stock_notified_at timestamptz;
+
+alter table public.medications drop constraint if exists medications_stock_chk;
+alter table public.medications add constraint medications_stock_chk check (
+  (stock_qty is null or stock_qty between 0 and 100000)
+  and stock_unit in ('comprimido', 'capsula', 'gota', 'ml', 'dose', 'sache', 'ampola', 'aplicacao', 'unidade')
+  and dose_qty > 0 and dose_qty <= 1000
+  and stock_alert_days between 1 and 60
+);
+
+-- Dias que o estoque ainda dura no ritmo da agenda (null = sem controle).
+create or replace function public.medication_stock_days(p_med public.medications)
+returns numeric
+language sql
+immutable
+set search_path = ''
+as $$
+  select case
+    when p_med.stock_qty is null then null
+    else p_med.stock_qty / (p_med.dose_qty * case
+           when p_med.schedule_type = 'times' then greatest(1, cardinality(p_med.dose_times))
+           else 24.0 / p_med.interval_hours
+         end)
+  end
+$$;
+
+-- Repor, corrigir ou mudar a dose/o aviso: se o estoque ainda está baixo, o
+-- aviso conta como dado (a pessoa acabou de ver o número na tela); se não,
+-- fica pronto para avisar de novo quando baixar.
+create or replace function public.medications_stock_reset()
+returns trigger
+language plpgsql
+set search_path = ''
+as $$
+begin
+  if tg_op = 'INSERT'
+     or (new.stock_qty is distinct from old.stock_qty and (old.stock_qty is null or new.stock_qty is null or new.stock_qty > old.stock_qty))
+     or new.dose_qty is distinct from old.dose_qty
+     or new.stock_alert_days is distinct from old.stock_alert_days then
+    new.stock_notified_at := case
+      when new.stock_qty is not null and public.medication_stock_days(new) <= new.stock_alert_days then now()
+      else null
+    end;
+  end if;
+  return new;
+end;
+$$;
+
+drop trigger if exists medications_stock_reset on public.medications;
+create trigger medications_stock_reset
+  before insert or update on public.medications
+  for each row execute function public.medications_stock_reset();
+
+-- Dose tomada: tira do estoque.
+create or replace function public.medication_logs_take_stock()
+returns trigger
+language plpgsql
+set search_path = ''
+as $$
+begin
+  if new.status = 'taken' then
+    update public.medications
+       set stock_qty = greatest(0, stock_qty - dose_qty)
+     where id = new.medication_id and user_id = new.user_id and stock_qty is not null;
+  end if;
+  return new;
+end;
+$$;
+
+drop trigger if exists medication_logs_take_stock on public.medication_logs;
+create trigger medication_logs_take_stock
+  after insert on public.medication_logs
+  for each row execute function public.medication_logs_take_stock();
+
+-- "Comprei mais" (soma) sem perder doses marcadas ao mesmo tempo em outro aparelho.
+create or replace function public.add_medication_stock(p_id uuid, p_qty numeric)
+returns numeric
+language plpgsql
+set search_path = ''
+as $$
+declare
+  v_qty numeric;
+begin
+  if p_qty is null or p_qty <= 0 or p_qty > 100000 then
+    raise exception 'quantidade inválida' using errcode = '22023';
+  end if;
+  update public.medications
+     set stock_qty = least(100000, coalesce(stock_qty, 0) + p_qty)
+   where id = p_id and user_id = (select auth.uid())
+  returning stock_qty into v_qty;
+  return v_qty;
+end;
+$$;
+
+revoke execute on function public.add_medication_stock(uuid, numeric) from public, anon;
+grant execute on function public.add_medication_stock(uuid, numeric) to authenticated;
+
+-- ---------------------------------------------------------------------
 -- 6. push_subscriptions — inscrições Web Push por aparelho
 -- ---------------------------------------------------------------------
 create table if not exists public.push_subscriptions (
@@ -557,6 +664,51 @@ $$;
 
 revoke execute on function public.claim_due_doses() from public, anon, authenticated;
 grant execute on function public.claim_due_doses() to service_role;
+
+-- Remédios que estão acabando: um aviso por reposição (stock_notified_at),
+-- só de dia (8h às 21h no fuso do remédio), para tratamentos em andamento.
+create or replace function public.claim_low_stock()
+returns table (
+  medication_id uuid,
+  user_id uuid,
+  name text,
+  stock_qty numeric,
+  stock_unit text,
+  days_left numeric,
+  privacy public.notification_privacy
+)
+language plpgsql
+security definer
+set search_path = ''
+as $$
+begin
+  return query
+  with locked as (
+    select m.*
+      from public.medications m
+     where m.is_active
+       and m.stock_qty is not null
+       and m.stock_notified_at is null
+       and extract(hour from now() at time zone m.timezone) between 8 and 20
+       for update skip locked
+  ),
+  low as (
+    select l.id, public.medication_stock_days(l::public.medications) as days
+      from locked l
+     where public.medication_stock_days(l::public.medications) <= l.stock_alert_days
+  )
+  update public.medications m
+     set stock_notified_at = now()
+    from low
+   where m.id = low.id
+  returning m.id, m.user_id, m.name, m.stock_qty, m.stock_unit, low.days,
+            coalesce((select p.notification_privacy from public.profiles p where p.id = m.user_id),
+                     'discreet'::public.notification_privacy);
+end;
+$$;
+
+revoke execute on function public.claim_low_stock() from public, anon, authenticated;
+grant execute on function public.claim_low_stock() to service_role;
 
 -- ---------------------------------------------------------------------
 -- 6b. ai_usage — cota diária de processamentos por IA (contra abuso/custo)

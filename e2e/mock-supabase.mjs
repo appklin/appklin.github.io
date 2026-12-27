@@ -16,6 +16,8 @@ function advance(log) {
     m.next_dose_at = next === null ? null : new Date(next).toISOString();
     if (next === null && m.ends_at) m.is_active = false;
   }
+  // gatilho medication_logs_take_stock
+  if (m && log.status === "taken" && m.stock_qty != null) m.stock_qty = Math.max(0, m.stock_qty - (m.dose_qty ?? 1));
 }
 
 export const state = {
@@ -210,6 +212,14 @@ export function startSupabase(port) {
       Object.assign(state.profile, patch);
       state.calls.push(`PATCH profiles ${Object.keys(patch).join(",")}`);
       return send(res, 204);
+    }
+    if (p === "/rest/v1/rpc/add_medication_stock") {
+      const b = JSON.parse(raw);
+      const m = state.meds.find((x) => x.id === b.p_id);
+      state.calls.push(`RPC add_medication_stock ${b.p_qty}`);
+      if (!m || !(b.p_qty > 0)) return send(res, 400, { code: "22023", message: "quantidade inválida" });
+      m.stock_qty = Math.min(100000, (m.stock_qty ?? 0) + b.p_qty);
+      return send(res, 200, m.stock_qty);
     }
     if (p === "/rest/v1/rpc/register_push_subscription") {
       const b = JSON.parse(raw);

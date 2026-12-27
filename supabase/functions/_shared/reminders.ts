@@ -134,3 +134,58 @@ export function appointmentPayload(a: DueAppointment, now: Date): PushPayload {
     tag: `agenda-${a.appointment_id}`,
   };
 }
+
+// ---------------------------------------------------------------------
+// Estoque: aviso de remédio acabando (uma vez por reposição, de dia).
+// ---------------------------------------------------------------------
+
+export interface LowStock {
+  medication_id: string;
+  user_id: string;
+  name: string;
+  stock_qty: number | string;
+  stock_unit: string;
+  days_left: number | string;
+  privacy: NotificationPrivacy;
+}
+
+/** Unidade → [singular, plural] (as mesmas do app, em src/lib/stock.ts). */
+const UNIT_TEXT: Record<string, [string, string]> = {
+  comprimido: ["comprimido", "comprimidos"],
+  capsula: ["cápsula", "cápsulas"],
+  gota: ["gota", "gotas"],
+  ml: ["ml", "ml"],
+  dose: ["dose", "doses"],
+  sache: ["sachê", "sachês"],
+  ampola: ["ampola", "ampolas"],
+  aplicacao: ["aplicação", "aplicações"],
+  unidade: ["unidade", "unidades"],
+};
+
+/** 12 → "12 comprimidos"; 1 → "1 comprimido"; 2,5 → "2,5 ml". */
+export function qtyText(qty: number, unit: string): string {
+  const [one, many] = UNIT_TEXT[unit] ?? ["unidade", "unidades"];
+  const n = Math.round(qty * 10) / 10;
+  return `${String(n).replace(".", ",")} ${n === 1 ? one : many}`;
+}
+
+export const DISCREET_STOCK_BODY = "Um dos seus remédios está acabando. Abra o Klin para ver.";
+
+/** Modo discreto (padrão): a tela bloqueada não diz qual remédio. */
+export function lowStockPayload(s: LowStock): PushPayload {
+  const qty = Number(s.stock_qty);
+  const days = Math.floor(Number(s.days_left));
+  const detailed = s.privacy === "detailed";
+  const left = days < 1 ? "menos de 1 dia" : days === 1 ? "cerca de 1 dia" : `cerca de ${days} dias`;
+  const body = !detailed
+    ? DISCREET_STOCK_BODY
+    : qty <= 0
+      ? `${s.name}: o estoque acabou. Hora de comprar mais.`
+      : `${s.name} está acabando: restam ${qtyText(qty, s.stock_unit)} (${left}).`;
+  return {
+    title: "Klin · estoque",
+    body: body.slice(0, 200),
+    url: `medicamentos/detalhe/?id=${s.medication_id}`,
+    tag: `estoque-${s.medication_id}`,
+  };
+}

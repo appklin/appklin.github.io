@@ -1,4 +1,5 @@
 /** Validação do cadastro/edição de medicamento (pura, testável no Node). */
+import { parseQty, type StockUnit } from "./stock.ts";
 import { addDays, zonedToUtc } from "./tz.ts";
 
 export type ScheduleMode = "times" | "interval";
@@ -15,6 +16,12 @@ export interface MedicationFormValues {
   startsAt: string; // <input type="datetime-local"> (modo intervalo)
   durationDays: string; // "" = uso contínuo
   notificationsEnabled: boolean;
+  /** Controle de estoque (opcional): quanto tem em casa, a unidade, quanto sai por dose e o aviso. */
+  stockEnabled: boolean;
+  stockQty: string;
+  stockUnit: StockUnit;
+  doseQty: string;
+  alertDays: number;
 }
 
 export interface MedicationInput {
@@ -28,6 +35,11 @@ export interface MedicationInput {
   duration_days: number | null;
   starts_at: string; // ISO UTC
   notifications_enabled: boolean;
+  /** null = sem controle de estoque. Ausente = não mexe (edição sem mudar a quantidade). */
+  stock_qty?: number | null;
+  stock_unit: StockUnit;
+  dose_qty: number;
+  stock_alert_days: number;
 }
 
 export type FieldErrors = Partial<Record<keyof MedicationFormValues, string>>;
@@ -117,6 +129,16 @@ export function validateMedicationForm(
     }
   }
 
+  let stockQty: number | null = null;
+  let doseQty = 1;
+  if (v.stockEnabled) {
+    stockQty = parseQty(v.stockQty);
+    if (stockQty === null) errors.stockQty = "Quantos tem em casa? Um número de 0 a 100000.";
+    const d = parseQty(v.doseQty, { min: 0.1, max: 1000 });
+    if (d === null) errors.doseQty = "Quanto sai por dose? Um número maior que zero.";
+    else doseQty = d;
+  }
+
   if (Object.keys(errors).length > 0 || !schedule) return { ok: false, errors };
   return {
     ok: true,
@@ -128,6 +150,10 @@ export function validateMedicationForm(
       timezone: timeZone,
       duration_days: duration,
       notifications_enabled: v.notificationsEnabled,
+      stock_qty: stockQty,
+      stock_unit: v.stockUnit,
+      dose_qty: doseQty,
+      stock_alert_days: v.alertDays,
     },
   };
 }

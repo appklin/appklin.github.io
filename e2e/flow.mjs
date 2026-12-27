@@ -307,6 +307,12 @@ try {
   await page.waitForSelector("[aria-label='Horário 3: 21:30']");
   step("seletor de horas do app: escolhe hora e minuto com o Confirmar sempre visível");
   await page.click("[aria-label='Remover horário 21:30']"); // remove o que acabou de adicionar
+  // Estoque: 6 cápsulas, 1 por dose, 2 doses por dia = 3 dias (aviso com 5).
+  await page.click("[role=switch][aria-label='Controlar estoque']");
+  await page.click("text=Salvar remédio");
+  await page.locator("#stockQty-error").waitFor();
+  await page.fill("#stockQty", "6");
+  await page.selectOption("#stockUnit", "capsula");
   await page.screenshot({ path: `${shots}/14-form-horarios.png`, fullPage: true });
   await page.click("text=Salvar remédio");
   await page.waitForSelector("text=Todos os dias às 08:00 e 20:00");
@@ -318,8 +324,47 @@ try {
   if (!["08:00", "20:00"].includes(vitLocal)) throw new Error("próxima dose fora dos horários: " + vitLocal);
   await page.locator("main >> text=Ative as notificações neste aparelho").waitFor();
   step(`remédio com horários do dia (próxima dose às ${vitLocal}) e aviso para ativar notificações`);
+  // --- Estoque ----------------------------------------------------------------
+  {
+    if (Number(vit.stock_qty) !== 6 || vit.stock_unit !== "capsula" || Number(vit.dose_qty) !== 1 || vit.stock_alert_days !== 5) throw new Error("estoque salvo errado: " + JSON.stringify(vit));
+    const card = page.locator("#tela section[aria-label='Estoque']");
+    await card.locator("text=6 cápsulas").waitFor();
+    await card.locator("text=Dá para cerca de 3 dias").waitFor();
+    await card.locator("text=Hora de comprar mais").waitFor();
+    await card.locator("button:has-text('Comprei mais')").click();
+    const sheet = page.locator("dialog[aria-label='Comprei mais']");
+    await sheet.locator("button:has-text('+30')").click();
+    await sheet.locator("text=Vai ficar com 36 cápsulas").waitFor();
+    await page.screenshot({ path: `${shots}/15b-estoque-comprei.png` });
+    await sheet.locator("button[type=submit]").click();
+    await sheet.waitFor({ state: "hidden" });
+    await card.locator("text=36 cápsulas").waitFor();
+    await card.locator("text=Dá para cerca de 18 dias").waitFor();
+    if (!state.calls.includes("RPC add_medication_stock 30")) throw new Error("comprei mais não somou no banco: " + state.calls.slice(-5).join(" | "));
+    // Uma dose tomada tira do estoque (gatilho do banco; no mock, igual).
+    state.logs.push({ id: crypto.randomUUID(), medication_id: vit.id, scheduled_for: new Date(Date.now() - 3600_000).toISOString(), status: "taken", taken_at: new Date().toISOString(), source: "app" });
+    vit.stock_qty = 35;
+    // "Contei e tenho" troca o número.
+    await card.locator("button:has-text('Contei')").click();
+    const count = page.locator("dialog[aria-label='Contei o estoque']");
+    await count.locator("#stock-amount").fill("4");
+    await count.locator("button[type=submit]").click();
+    await count.waitFor({ state: "hidden" });
+    await card.locator("text=4 cápsulas").waitFor();
+    await card.locator("text=Dá para cerca de 2 dias").waitFor();
+    // Editar sem mexer na quantidade não manda stock_qty (não volta o número antigo).
+    await page.click("#tela a:has-text('Editar')");
+    await page.waitForFunction(() => document.querySelector("#stockQty")?.value === "4");
+    await page.fill("#instructions", "Com o almoço");
+    await page.click("text=Salvar alterações");
+    await page.locator("#tela >> text=Com o almoço").waitFor();
+    const patch = state.calls.filter((c) => c.startsWith("PATCH medications")).at(-1);
+    if (patch.includes("stock_qty")) throw new Error("editar mandou a quantidade sem mudar: " + patch);
+    step("estoque: cadastro com quantidade, aviso de acabando, comprei mais (soma no banco), contei e editar sem mexer no número");
+  }
   await page.click("nav >> text=Remédios");
   await page.waitForSelector("li:has-text('Vitamina D') >> text=Todos os dias às 08:00 e 20:00");
+  await page.locator("li:has-text('Vitamina D') >> text=Acabando: 4 cápsulas (cerca de 2 dias)").waitFor();
   await page.screenshot({ path: `${shots}/15-remedios.png`, fullPage: true });
 
   // --- Linha do tempo: filtros e busca -------------------------------------
@@ -1381,7 +1426,7 @@ try {
   await page.waitForSelector("li:has-text('Vitamina D') >> text=Todos os dias às 08:00 e 20:00", fast);
   await page.click("li:has-text('Vitamina D') >> h2");
   await page.waitForSelector("h1:has-text('Vitamina D')", fast);
-  await page.click("text=Editar horários");
+  await page.click("#tela a:has-text('Editar')");
   await page.waitForFunction(() => document.querySelector("#name")?.value === "Vitamina D", null, fast);
   await openTab("Pressão");
   await page.waitForSelector("#tela [aria-label='Medições de pressão'] >> text=150/95", fast);

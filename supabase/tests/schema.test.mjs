@@ -349,3 +349,71 @@ test("exames: só do dono, arquivos na pasta do dono e bucket privado", async ()
   await assert.rejects(as(A, `insert into storage.objects (bucket_id, name) values ('exames', '${B}/e1/1-a.pdf')`), "pasta de outro");
   assert.equal((await as(B, "select * from storage.objects where bucket_id = 'exames'")).rows.length, 0, "B não vê o arquivo de A");
 });
+
+test("estoque: dose tomada tira do estoque, repor soma, aviso de acabando uma vez por reposição e só de dia", async () => {
+  // Fuso em que agora é meio-dia (e outro em que são 2h): o aviso só sai de dia.
+  const zoneAt = (hour) => {
+    let off = hour - new Date().getUTCHours();
+    if (off < -12) off += 24;
+    if (off > 14) off -= 24;
+    return off === 0 ? "Etc/GMT" : `Etc/GMT${off > 0 ? "-" : "+"}${Math.abs(off)}`;
+  };
+  const claim = async () => {
+    await db.exec("set role service_role;");
+    try {
+      return (await db.query("select * from public.claim_low_stock() order by name")).rows;
+    } finally {
+      await db.exec("reset role;");
+    }
+  };
+  await db.exec("update public.medications set is_active = false");
+  const ins = (uid, name, extra) =>
+    as(uid, `insert into public.medications (name, interval_hours, starts_at, timezone, ${Object.keys(extra).join(", ")})
+      values ('${name}', 12, now() - interval '1 day', '${zoneAt(12)}', ${Object.values(extra).join(", ")}) returning id, stock_notified_at`);
+
+  // 2 por dia, 1 por dose: 20 comprimidos = 10 dias (aviso com 5).
+  const med = (await ins(A, "Estoque", { stock_qty: 20, stock_unit: "'comprimido'" })).rows[0];
+  assert.equal(med.stock_notified_at, null);
+  const days = async (id) => Number((await as(A, `select public.medication_stock_days(m) as d from public.medications m where id = '${id}'`)).rows[0].d);
+  assert.equal(await days(med.id), 10);
+  const qty = async (id) => Number((await as(A, `select stock_qty from public.medications where id = '${id}'`)).rows[0].stock_qty);
+
+  // Tomada tira; pulada não tira.
+  await as(A, `insert into public.medication_logs (medication_id, scheduled_for, status, taken_at) values ('${med.id}', now() - interval '12 hours', 'taken', now())`);
+  await as(A, `insert into public.medication_logs (medication_id, scheduled_for, status) values ('${med.id}', now() - interval '1 day', 'skipped')`);
+  assert.equal(await qty(med.id), 19);
+  assert.deepEqual(await claim(), [], "ainda dura mais que 5 dias");
+
+  // Baixa até 10 (5 dias): avisa uma vez.
+  await db.query(`update public.medications set stock_qty = 10 where id = '${med.id}'`);
+  const first = await claim();
+  assert.deepEqual(first.map((r) => [r.name, Number(r.stock_qty), r.stock_unit, Number(r.days_left)]), [["Estoque", 10, "comprimido", 5]]);
+  assert.deepEqual(await claim(), [], "não repete");
+
+  // Nunca abaixo de zero.
+  await db.query(`update public.medications set stock_qty = 0.5 where id = '${med.id}'`);
+  await as(A, `insert into public.medication_logs (medication_id, scheduled_for, status, taken_at) values ('${med.id}', now(), 'taken', now())`);
+  assert.equal(await qty(med.id), 0);
+
+  // Repor (soma) libera o próximo aviso; repor pouco ainda baixo conta como visto.
+  assert.equal(Number((await as(A, `select public.add_medication_stock('${med.id}', 30) as q`)).rows[0].q), 30);
+  assert.equal((await as(A, `select stock_notified_at from public.medications where id = '${med.id}'`)).rows[0].stock_notified_at, null);
+  await as(A, `update public.medications set stock_qty = 2 where id = '${med.id}'`);
+  await as(A, `update public.medications set stock_qty = 4 where id = '${med.id}'`);
+  assert.notEqual((await as(A, `select stock_notified_at from public.medications where id = '${med.id}'`)).rows[0].stock_notified_at, null, "acabou de ver na tela: sem push");
+  assert.deepEqual(await claim(), []);
+
+  // De noite não avisa; sem controle não avisa; de outro usuário, a soma não mexe.
+  const noite = (await as(B, `insert into public.medications (name, interval_hours, starts_at, timezone, stock_qty)
+    values ('Noite', 24, now(), '${zoneAt(2)}', 50) returning id`)).rows[0].id;
+  await db.query(`update public.medications set stock_qty = 1 where id = '${noite}'`);
+  await ins(B, "Sem controle", { dose_qty: 1 });
+  assert.deepEqual(await claim(), []);
+  assert.equal((await as(B, `select public.add_medication_stock('${med.id}', 5) as q`)).rows[0].q, null);
+  assert.equal(await qty(med.id), 4);
+
+  await assert.rejects(as(A, `select public.add_medication_stock('${med.id}', -1)`), "quantidade negativa");
+  await assert.rejects(as(A, `update public.medications set stock_unit = 'caixa' where id = '${med.id}'`), "unidade fora da lista");
+  await assert.rejects(as(A, `update public.medications set dose_qty = 0 where id = '${med.id}'`), "dose zero");
+  await assert.rejects(as(A, "select * from public.claim_low_stock()"), "usuário comum não chama o disparo");
+});

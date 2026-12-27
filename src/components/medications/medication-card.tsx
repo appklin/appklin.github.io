@@ -6,6 +6,7 @@ import { doseState, dueSlot } from "@/lib/doses";
 import { formatDoseTime, formatRelative, scheduleText } from "@/lib/labels";
 import type { DoseAction } from "@/lib/medications";
 import type { Medication } from "@/lib/types";
+import { StockBadge } from "./stock-card";
 
 const STATE_STYLE = {
   late: "border-2 border-red-500 bg-red-50 dark:bg-red-950",
@@ -59,6 +60,7 @@ export function MedicationCard({
             {formatDoseTime(slot ? slot.toISOString() : m.next_dose_at, now)} ({formatRelative(slot ? slot.toISOString() : m.next_dose_at, now)})
           </p>
         ) : null}
+        <StockBadge medication={m} />
       </Link>
 
       {slot ? (

@@ -23,6 +23,7 @@ import {
 import { clearPrefill, getMedication, peekPrefill, saveMedication } from "@/lib/medications";
 import { deviceTimeZone } from "@/lib/profile";
 import { UserFacingError } from "@/lib/records";
+import { ALERT_DAY_OPTIONS, DEFAULT_ALERT_DAYS, isStockUnit, STOCK_UNITS, UNIT_TEXT, type StockUnit } from "@/lib/stock";
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const input =
@@ -69,8 +70,12 @@ function blankValues(): MedicationFormValues {
     startsAt: toDateTimeLocal(now),
     durationDays: prefill?.durationDays ? String(prefill.durationDays) : "",
     notificationsEnabled: true,
+    ...NO_STOCK,
   };
 }
+
+const NO_STOCK = { stockEnabled: false, stockQty: "", stockUnit: "comprimido" as StockUnit, doseQty: "1", alertDays: DEFAULT_ALERT_DAYS };
+const numText = (n: number) => String(Math.round(n * 10) / 10).replace(".", ",");
 
 /** Sugere um novo horário: 4 h depois do último (ou 12:00). */
 function suggestTime(times: string[]): string {
@@ -100,7 +105,11 @@ function Form({ id, initial, recordId }: { id?: string; initial: MedicationFormV
     setBusy(true);
     setSaveError(null);
     try {
-      const savedId = await saveMedication(result.value, id, recordId);
+      const value = { ...result.value };
+      // Editar sem mexer na quantidade não volta o estoque para o número de quando a tela abriu
+      // (doses tomadas enquanto isso já tiraram dele).
+      if (id && values.stockEnabled === initial.stockEnabled && values.stockQty.trim() === initial.stockQty.trim()) delete value.stock_qty;
+      const savedId = await saveMedication(value, id, recordId);
       clearPrefill();
       router.replace(`/medicamentos/detalhe/?id=${savedId}`);
     } catch (err) {
@@ -271,6 +280,59 @@ function Form({ id, initial, recordId }: { id?: string; initial: MedicationFormV
         <FieldError id="duration-error" text={errors.durationDays} />
       </Section>
 
+      <Section title="Estoque">
+        <div className="flex items-center gap-3">
+          <span className="flex-1">
+            <span className="block text-sm font-medium">Controlar estoque</span>
+            <span className="block text-xs text-zinc-500">Cada dose tomada sai do estoque, e o Klin avisa quando estiver acabando.</span>
+          </span>
+          <Switch label="Controlar estoque" checked={values.stockEnabled} onChange={(next) => set("stockEnabled", next)} />
+        </div>
+        {values.stockEnabled ? (
+          <>
+            <div className="grid grid-cols-[2fr_3fr] gap-2">
+              <div className="flex flex-col gap-1">
+                <label htmlFor="stockQty" className="text-sm text-zinc-600 dark:text-zinc-400">
+                  Tenho em casa
+                </label>
+                <input id="stockQty" inputMode="decimal" className={input} placeholder="Ex.: 30" value={values.stockQty} onChange={(e) => set("stockQty", e.target.value)} aria-invalid={Boolean(errors.stockQty)} />
+              </div>
+              <div className="flex flex-col gap-1">
+                <label htmlFor="stockUnit" className="text-sm text-zinc-600 dark:text-zinc-400">
+                  Unidade
+                </label>
+                <select id="stockUnit" className={input} value={values.stockUnit} onChange={(e) => set("stockUnit", isStockUnit(e.target.value) ? e.target.value : "comprimido")}>
+                  {STOCK_UNITS.map((u) => (
+                    <option key={u} value={u}>
+                      {UNIT_TEXT[u][1]}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </div>
+            <FieldError id="stockQty-error" text={errors.stockQty} />
+            <div className="flex items-center gap-2">
+              <label htmlFor="doseQty" className="text-sm text-zinc-600 dark:text-zinc-400">
+                Cada dose usa
+              </label>
+              <input id="doseQty" inputMode="decimal" className={`${input} w-24 text-center`} value={values.doseQty} onChange={(e) => set("doseQty", e.target.value)} aria-invalid={Boolean(errors.doseQty)} />
+              <span className="text-sm text-zinc-600 dark:text-zinc-400">{UNIT_TEXT[values.stockUnit][values.doseQty.trim() === "1" ? 0 : 1]}</span>
+            </div>
+            <FieldError id="doseQty-error" text={errors.doseQty} />
+            <div className="flex flex-col gap-2">
+              <span className="text-sm text-zinc-600 dark:text-zinc-400">Avisar quando der para</span>
+              <div className="flex flex-wrap gap-2" role="radiogroup" aria-label="Avisar quando der para">
+                {ALERT_DAY_OPTIONS.map((d) => (
+                  <button key={d} type="button" role="radio" aria-checked={values.alertDays === d} className={chip(values.alertDays === d)} onClick={() => set("alertDays", d)}>
+                    {d} dias
+                  </button>
+                ))}
+              </div>
+            </div>
+          </>
+        ) : null}
+      </Section>
+
       <Section title="Lembrete e instruções">
         <div className="flex items-center gap-3">
           <span className="flex-1">
@@ -315,6 +377,11 @@ function toValues(m: Medication): MedicationFormValues {
     startsAt: toDateTimeLocal(start),
     durationDays: m.duration_days ? String(m.duration_days) : "",
     notificationsEnabled: m.notifications_enabled,
+    stockEnabled: m.stock_qty !== null && m.stock_qty !== undefined,
+    stockQty: m.stock_qty !== null && m.stock_qty !== undefined ? numText(Number(m.stock_qty)) : "",
+    stockUnit: isStockUnit(m.stock_unit) ? m.stock_unit : "comprimido",
+    doseQty: m.dose_qty ? numText(Number(m.dose_qty)) : "1",
+    alertDays: (ALERT_DAY_OPTIONS as readonly number[]).includes(m.stock_alert_days ?? 0) ? m.stock_alert_days! : DEFAULT_ALERT_DAYS,
   };
 }
 
