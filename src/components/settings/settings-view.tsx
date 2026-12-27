@@ -15,6 +15,7 @@ import { devicePushState, disablePush, enablePush, sendTestNotification, type De
 import { UserFacingError } from "@/lib/records";
 import { THEME_LABEL, themeGet, themeNext, type Theme } from "@/lib/theme";
 import { MenuGroup, MenuRow, MenuSwitchRow, MenuValue, ProfileCard } from "./menu-ui";
+import { buildLabel, checkForUpdate } from "@/lib/app-update";
 
 function messageOf(err: unknown) {
   return err instanceof UserFacingError ? err.message : "Algo deu errado. Tente de novo.";
@@ -72,6 +73,24 @@ export function SettingsView() {
       active = false;
     };
   }, [refreshPush]);
+
+  // O resultado aparece na própria linha (o aviso do topo ficaria fora da tela, lá embaixo).
+  const [updating, setUpdating] = useState<"idle" | "checking" | "reloading">("idle");
+  const [updateResult, setUpdateResult] = useState<string | null>(null);
+  async function updateApp() {
+    setUpdating("checking");
+    setUpdateResult(null);
+    const result = await checkForUpdate();
+    if (result === "nova") {
+      setUpdating("reloading");
+      window.location.reload();
+      return;
+    }
+    setUpdating("idle");
+    setUpdateResult(result === "offline" ? "Sem internet: tente de novo quando conectar." : "Você já está na versão mais recente ✓");
+  }
+  const updateHint =
+    updating === "checking" ? "Procurando versão nova…" : updating === "reloading" ? "Atualizando…" : (updateResult ?? buildLabel());
 
   async function run(action: () => Promise<void>, okText?: string) {
     setBusy(true);
@@ -273,6 +292,15 @@ export function SettingsView() {
               }}
             />
           ) : null,
+          <MenuRow
+            key="update"
+            ico="🔄"
+            label="Atualizar o app"
+            hint={<span aria-live="polite">{updateHint}</span>}
+            disabled={updating !== "idle"}
+            onClick={() => void updateApp()}
+            right={null}
+          />,
           <MenuRow
             key="theme"
             ico="🎨"

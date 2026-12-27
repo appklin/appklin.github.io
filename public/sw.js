@@ -139,6 +139,35 @@ async function staleWhileRevalidate(event) {
   return Response.error();
 }
 
+/**
+ * "Atualizar o app" (Ajustes): a tela pergunta se há publicação nova. Busca a
+ * página inicial direto na rede e compara a versão com a guardada; se mudou,
+ * faz o mesmo que na navegação (baixa as páginas e apaga os dados antigos)
+ * antes de responder, para o recarregar já abrir a versão nova.
+ * Resposta pela porta: { ok: true, nova: boolean } ou { ok: false } (sem rede).
+ */
+self.addEventListener("message", (event) => {
+  const port = event.ports && event.ports[0];
+  if (!port || !event.data || event.data.type !== "klin:verificar-versao") return;
+  event.waitUntil(
+    (async () => {
+      try {
+        const key = inScope("");
+        const res = await fetch(key, { cache: "no-store" });
+        if (!res.ok) throw new Error("status " + res.status);
+        const cache = await caches.open(CACHE_VERSION);
+        const cached = await cache.match(key);
+        const nova = Boolean(cached && versionOf(cached) && versionOf(res) && versionOf(cached) !== versionOf(res));
+        await cache.put(key, res.clone());
+        if (nova) await newVersionFound();
+        port.postMessage({ ok: true, nova });
+      } catch {
+        port.postMessage({ ok: false });
+      }
+    })(),
+  );
+});
+
 self.addEventListener("fetch", (event) => {
   const { request } = event;
   if (request.method !== "GET" || !request.url.startsWith(self.registration.scope)) return;

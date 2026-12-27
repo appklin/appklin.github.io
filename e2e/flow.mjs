@@ -739,6 +739,20 @@ try {
   await page.locator("#tela nav[aria-label='Notificações']").waitFor();
   step("Ajustes → IA: testa cada IA sozinha (ok e falha) e escolhe qual tenta primeiro");
 
+  // Ajustes → "Atualizar o app": sem publicação nova, avisa; com nova, recarrega.
+  await page.locator("#tela button:has-text('Atualizar o app') >> text=Versão de").waitFor();
+  await page.evaluate(() => navigator.serviceWorker.ready);
+  await page.click("#tela button:has-text('Atualizar o app')");
+  await page.locator("#tela button:has-text('Atualizar o app') >> text=versão mais recente").waitFor({ timeout: 15000 });
+  await page.evaluate(() => (window.__semRecarregar = true));
+  state.siteVersion = 2;
+  await Promise.all([page.waitForEvent("load", { timeout: 15000 }), page.click("#tela button:has-text('Atualizar o app')")]);
+  await page.locator("#tela nav[aria-label='Notificações']").waitFor();
+  if (await page.evaluate(() => window.__semRecarregar)) throw new Error("Atualizar o app com versão nova deveria recarregar");
+  // O push logo a seguir precisa do Service Worker de novo no controle da página recarregada.
+  await page.waitForFunction(() => navigator.serviceWorker.controller !== null, null, { timeout: 10000 });
+  step("Ajustes: Atualizar o app (já na mais recente avisa; publicação nova baixa e recarrega)");
+
   // Push de verdade entregue ao Service Worker real (CDP), no formato do disparar-lembretes.
   const cdp = await ctx.newCDPSession(page);
   const registrationId = await new Promise((resolve) => {

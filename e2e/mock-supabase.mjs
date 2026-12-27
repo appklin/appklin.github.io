@@ -489,12 +489,13 @@ export function startStatic(dir, port) {
     if (p.endsWith("/")) p += "index.html";
     try {
       const data = await readFile(join(dir, p));
-      res.writeHead(200, { "Content-Type": TYPES[extname(p)] || "application/octet-stream" });
+      // Versão da publicação (o GitHub Pages manda ETag): o teste muda state.siteVersion para simular uma nova.
+      res.writeHead(200, { "Content-Type": TYPES[extname(p)] || "application/octet-stream", ETag: `"v${state.siteVersion ?? 1}"` });
       res.end(data);
     } catch {
       try {
         const d = await readFile(join(dir, p, "index.html"));
-        res.writeHead(200, { "Content-Type": TYPES[".html"] });
+        res.writeHead(200, { "Content-Type": TYPES[".html"], ETag: `"v${state.siteVersion ?? 1}"` });
         res.end(d);
       } catch {
         res.writeHead(404);

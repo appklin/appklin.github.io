@@ -19,6 +19,8 @@ const nextConfig: NextConfig = {
   trailingSlash: true,
   images: { unoptimized: true },
   poweredByHeader: false,
+  // Quando o site foi gerado: Ajustes → "Atualizar o app" mostra a versão instalada.
+  env: { NEXT_PUBLIC_BUILD_TIME: new Date().toISOString() },
   turbopack: {
     rules: {
       "*.css": {
