@@ -27,7 +27,8 @@ function depthOf(path: string): number | null {
   if (p === "/" || p === "/medicamentos/" || p === "/pressao/" || p === "/exames/" || p === "/agenda/") return 0;
   // Ajustes abre pela engrenagem do cabeçalho: entra por cima, como um detalhe.
   if (p === "/ajustes/") return 1;
-  if (p === "/ajustes/ia/") return 2;
+  if (p === "/ajustes/ia/" || p === "/ajustes/acessos/") return 2;
+  if (p === "/ajustes/acessos/usuario/") return 3;
   if (p === "/exames/detalhe/") return 1;
   if (p === "/exames/editar/") return 2;
   if (p === "/agenda/detalhe/") return 1;

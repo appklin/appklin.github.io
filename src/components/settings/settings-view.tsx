@@ -12,6 +12,7 @@ import { canInstall, canInstallServer, installNow, installSteps, subscribeInstal
 import { pinProblem } from "@/lib/pin";
 import { deviceTimeZone, getProfile, updateProfile, type NotificationPrivacy, type Profile } from "@/lib/profile";
 import { devicePushState, disablePush, enablePush, sendTestNotification, type DevicePushState } from "@/lib/push";
+import { isAdmin } from "@/lib/admin";
 import { UserFacingError } from "@/lib/records";
 import { THEME_LABEL, themeGet, themeNext, type Theme } from "@/lib/theme";
 import { MenuGroup, MenuRow, MenuSwitchRow, MenuValue, ProfileCard } from "./menu-ui";
@@ -45,6 +46,8 @@ export function SettingsView() {
   const [push, setPush] = useState<DevicePushState | null>(null);
   // Tela instantânea: o perfil guardado aparece na hora.
   const profileScreen = useScreen("perfil", getProfile);
+  // Só mostra a linha; quem barra o acesso é o banco.
+  const admin = useScreen("admin", isAdmin).data === true;
   const [canBiometric, setCanBiometric] = useState(false);
   const [theme, setTheme] = useState<Theme>("");
   const [sheet, setSheet] = useState<SheetKind>(null);
@@ -279,6 +282,14 @@ export function SettingsView() {
         ]}
       </MenuGroup>
 
+      <MenuGroup title="Administrador">
+        {[
+          admin ? (
+            <MenuRow key="access" ico="👥" label="Acessos dos usuários" hint="Quem usou o app, quando e em que telas" href="/ajustes/acessos/" />
+          ) : null,
+        ]}
+      </MenuGroup>
+
       <MenuGroup title="App">
         {[
           <MenuRow key="ai" ico="✨" label="Testar a IA (Gemini e Groq)" hint="E escolher qual tenta primeiro" href="/ajustes/ia/" />,
@@ -320,6 +331,9 @@ export function SettingsView() {
       </MenuGroup>
 
       <p className="mt-6 text-center text-xs text-zinc-500">Klin · Registros médicos por voz</p>
+      <p className="mx-auto mt-2 max-w-sm text-center text-xs text-zinc-500">
+        O administrador do app vê quais telas você abre e quando (guardado por 90 dias), nunca o conteúdo dos seus registros.
+      </p>
 
       {/* ----- Folhas ----- */}
       <Sheet open={sheet === "privacy"} onClose={() => setSheet(null)} title="O que aparece na tela bloqueada">

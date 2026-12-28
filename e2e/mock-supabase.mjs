@@ -213,6 +213,20 @@ export function startSupabase(port) {
       state.calls.push(`PATCH profiles ${Object.keys(patch).join(",")}`);
       return send(res, 204);
     }
+    // Acessos: log_access de qualquer um; o resto só com state.isAdmin.
+    if (p === "/rest/v1/rpc/log_access") {
+      (state.access ??= []).push(JSON.parse(raw));
+      return send(res, 204);
+    }
+    if (p === "/rest/v1/rpc/is_admin") return send(res, 200, state.isAdmin === true);
+    if (p.startsWith("/rest/v1/rpc/admin_")) {
+      if (!state.isAdmin) return send(res, 403, { code: "42501", message: "not allowed" });
+      const b = JSON.parse(raw);
+      const f = state.adminData;
+      if (p.endsWith("admin_list_users")) return send(res, 200, f.users.filter((u) => !b.p_user || u.user_id === b.p_user));
+      if (p.endsWith("admin_user_screens")) return send(res, 200, f.screens);
+      return send(res, 200, f.events.filter((e) => !b.p_before || e.id < b.p_before).slice(0, b.p_limit));
+    }
     if (p === "/rest/v1/rpc/add_medication_stock") {
       const b = JSON.parse(raw);
       const m = state.meds.find((x) => x.id === b.p_id);

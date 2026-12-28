@@ -51,6 +51,6 @@ chave) e `seed` com a lista completa guardada filtrada no aparelho (`filterLocal
   (`klin:tela:<usuário>:<nome>`), apagado ao sair (`forgetUserScreens`, chamado em `useSignOut`, no
   "Esqueci o PIN" e após erros demais no PIN).
 - Contém dados clínicos do próprio usuário: mesma proteção da sessão de login, que já fica no mesmo
-  armazenamento. Nunca guarde dados de outra pessoa.
+  armazenamento. Nunca guarde dados de outra pessoa: use `store: "memory"` (menu do administrador).
 - As permissões continuam no banco (RLS): o guardado nunca libera nada.
 - Nada clínico no NOME da chave (por isso `store: false` nas buscas).

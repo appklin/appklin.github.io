@@ -417,3 +417,55 @@ test("estoque: dose tomada tira do estoque, repor soma, aviso de acabando uma ve
   await assert.rejects(as(A, `update public.medications set dose_qty = 0 where id = '${med.id}'`), "dose zero");
   await assert.rejects(as(A, "select * from public.claim_low_stock()"), "usuário comum não chama o disparo");
 });
+
+test("acessos: cada um grava os seus; só o administrador lê", async () => {
+  const S1 = "aaaaaaaa-0000-4000-8000-000000000001";
+  const S2 = "aaaaaaaa-0000-4000-8000-000000000002";
+  const log = (uid, session, screen, device = "android") => as(uid, `select public.log_access('${session}', '${screen}', '${device}', true)`);
+  await db.exec(`update auth.users set email = 'a@exemplo.com' where id = '${A}'; update auth.users set email = 'b@exemplo.com' where id = '${B}';`);
+  await log(B, S1, "registros");
+  await log(B, S1, "exames");
+  await log(B, S2, "registros", "computador");
+  await assert.rejects(log(B, S1, "Exame de HIV"), "só a lista fechada de telas");
+  await assert.rejects(log(B, S1, "exames", "Galaxy do João"), "só a lista fechada de aparelhos");
+
+  // Sem ser administrador: nada, nem o próprio histórico, nem virar administrador sozinho.
+  assert.equal((await as(A, "select public.is_admin() as ok")).rows[0].ok, false);
+  for (const sql of [
+    "select * from public.admin_list_users()",
+    `select * from public.admin_user_events('${B}')`,
+    `select * from public.admin_user_screens('${B}')`,
+    "select * from public.access_events",
+    "delete from public.access_events",
+    "select * from public.app_admins",
+    `insert into public.app_admins (user_id) values ('${A}')`,
+    `insert into public.access_events (user_id, session_id, screen) values ('${B}', '${S1}', 'ajustes')`,
+  ]) await assert.rejects(as(A, sql), /not allowed|permission denied/, sql);
+  await db.exec("set role anon;");
+  try {
+    for (const f of ["is_admin()", "admin_list_users()", `log_access('${S1}', 'exames', 'android', true)`]) {
+      await assert.rejects(db.query(`select public.${f}`), /permission denied/, f);
+    }
+  } finally {
+    await db.exec("reset role;");
+  }
+
+  await db.exec(`insert into public.app_admins (user_id) values ('${A}');`);
+  assert.equal((await as(A, "select public.is_admin() as ok")).rows[0].ok, true);
+  assert.equal((await as(B, "select public.is_admin() as ok")).rows[0].ok, false);
+  const users = (await as(A, "select * from public.admin_list_users()")).rows;
+  assert.deepEqual(users.map((u) => [u.email, u.accesses_30d, u.screens_30d, u.last_device]), [["b@exemplo.com", 2, 3, "computador"], ["a@exemplo.com", 0, 0, null]]);
+  assert.equal((await as(A, `select * from public.admin_list_users('${A}')`)).rows.length, 1);
+  const events = (await as(A, `select * from public.admin_user_events('${B}')`)).rows;
+  assert.deepEqual(events.map((e) => e.screen), ["registros", "exames", "registros"]);
+  assert.deepEqual((await as(A, `select * from public.admin_user_events('${B}', ${events[0].id}, 1)`)).rows.map((e) => e.screen), ["exames"]);
+  assert.deepEqual((await as(A, `select * from public.admin_user_screens('${B}')`)).rows, [{ screen: "registros", opens: 2 }, { screen: "exames", opens: 1 }]);
+  // Ser administrador não abre os dados de saúde dos outros.
+  assert.equal((await as(A, `select * from public.bp_readings where user_id = '${B}'`)).rows.length, 0);
+  assert.equal((await as(A, `select * from public.medications where user_id = '${B}'`)).rows.length, 0);
+
+  // 90 dias: a limpeza vai junto do próximo registro.
+  await db.exec(`update public.access_events set created_at = now() - interval '91 days' where session_id = '${S1}'`);
+  await log(A, S1, "ajustes");
+  assert.equal((await as(A, `select * from public.admin_user_events('${B}')`)).rows.length, 1);
+});

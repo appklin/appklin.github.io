@@ -739,6 +739,58 @@ try {
   await page.locator("#tela nav[aria-label='Notificações']").waitFor();
   step("Ajustes → IA: testa cada IA sozinha (ok e falha) e escolhe qual tenta primeiro");
 
+  // Ajustes → Acessos: a linha só existe para o administrador; navegação de um usuário.
+  if (await page.locator("#tela >> text=Acessos dos usuários").count()) throw new Error("menu do administrador apareceu para usuário comum");
+  {
+    const logged = state.access ?? [];
+    if (!logged.some((a) => a.p_screen === "registros") || !logged.some((a) => a.p_screen === "ajustes-ia")) throw new Error("telas não registradas: " + JSON.stringify(logged));
+    if (logged.some((a) => Object.keys(a).sort().join() !== "p_device,p_installed,p_screen,p_session")) throw new Error("registro de acesso com campo a mais");
+    if (logged.some((a, i) => i && a.p_screen === logged[i - 1].p_screen && a.p_session === logged[i - 1].p_session)) throw new Error("mesma tela registrada duas vezes seguidas");
+  }
+  const OTHER = "22222222-2222-4222-8222-222222222222";
+  {
+    const ago = (min) => new Date(Date.now() - min * 60_000).toISOString();
+    const ev = (id, session_id, screen, min) => ({ id, session_id, screen, device: "android", installed: true, created_at: ago(min) });
+    // Mais de uma página (300): "Ver acessos mais antigos".
+    const old = Array.from({ length: 310 }, (_, i) => ev(310 - i, `antigo-${Math.floor(i / 50)}`, i % 2 ? "agenda" : "registros", 5000 + i));
+    state.adminData = {
+      users: [
+        { user_id: OTHER, email: "maria@exemplo.com", created_at: ago(90000), last_login_at: ago(80000), last_access_at: ago(3), last_device: "android", accesses_30d: 8, screens_30d: 313 },
+        { user_id: state.profile.id, email: "teste@exemplo.com", created_at: ago(90000), last_login_at: ago(60), last_access_at: null, last_device: null, accesses_30d: 0, screens_30d: 0 },
+      ],
+      screens: [{ screen: "registros", opens: 156 }, { screen: "agenda", opens: 155 }, { screen: "exames", opens: 1 }],
+      events: [ev(313, "novo", "exame", 3), ev(312, "novo", "exames", 5), ev(311, "novo", "registros", 8), ...old],
+    };
+  }
+  state.isAdmin = true;
+  await openTab("Registros");
+  await openTab("Ajustes");
+  await page.click("#tela nav[aria-label='Administrador'] >> text=Acessos dos usuários");
+  await page.locator("#tela ul[aria-label='Usuários'] >> text=maria@exemplo.com").waitFor();
+  await page.waitForTimeout(400);
+  await page.screenshot({ path: `${shots}/42-acessos.png`, fullPage: true });
+  await page.click("#tela >> text=maria@exemplo.com");
+  await page.locator("#tela h1:has-text('maria@exemplo.com')").waitFor();
+  await page.locator("#tela section[aria-label='Telas mais abertas'] >> text=156").waitFor();
+  {
+    const first = await page.locator("#tela section[aria-label='Acessos'] details[open] ol li").allInnerTexts();
+    if (first.length !== 3 || !/Registros/.test(first[0]) || !/Detalhe de um exame/.test(first[2])) throw new Error("navegação do último acesso: " + JSON.stringify(first));
+  }
+  await page.waitForTimeout(400);
+  await page.screenshot({ path: `${shots}/43-acessos-usuario.png` });
+  const rowsBefore = await page.locator("#tela section[aria-label='Acessos'] details ol li").count();
+  await page.click("#tela >> text=Ver acessos mais antigos");
+  await page.locator("#tela >> text=Ver acessos mais antigos").waitFor({ state: "detached" });
+  const rowsAfter = await page.locator("#tela section[aria-label='Acessos'] details ol li").count();
+  if (rowsBefore !== 300 || rowsAfter !== 313) throw new Error(`paginação dos acessos: ${rowsBefore} → ${rowsAfter}`);
+  // Dados de outras pessoas não ficam guardados no aparelho.
+  if (await page.evaluate(() => Object.values(localStorage).some((v) => v.includes("maria@exemplo.com")))) throw new Error("e-mail de outra pessoa guardado no aparelho");
+  await page.click("#tela header a[aria-label='Voltar']");
+  await page.locator("#tela ul[aria-label='Usuários']").waitFor();
+  await page.click("#tela header a[aria-label='Voltar']");
+  await page.locator("#tela nav[aria-label='Notificações']").waitFor();
+  step("Ajustes → Acessos: só o administrador vê; lista de usuários e navegação de cada um");
+
   // Ajustes → "Atualizar o app": sem publicação nova, avisa; com nova, recarrega.
   await page.locator("#tela button:has-text('Atualizar o app') >> text=Versão de").waitFor();
   await page.evaluate(() => navigator.serviceWorker.ready);
@@ -1456,8 +1508,17 @@ try {
   await page.waitForSelector("header button[aria-label^='Lembretes']", fast);
   await page.click("#tela >> text=Testar a IA (Gemini e Groq)");
   await page.locator("#tela [role=radio][aria-checked=true] >> text=Gemini").waitFor(fast);
+  await page.click("#tela header a[aria-label='Voltar']");
+  await page.click("#tela nav[aria-label='Administrador'] >> text=Acessos dos usuários", fast);
+  // Só na memória: depois de recarregar o app, a moldura abre na hora e os dados chegam do banco.
+  await page.locator("#tela h1:has-text('Acessos dos usuários')").waitFor(fast);
+  await page.locator("#tela ul[aria-label='Usuários'] >> text=maria@exemplo.com").waitFor({ timeout: 10000 });
+  await page.click("#tela >> text=maria@exemplo.com");
+  await page.locator("#tela h1:has-text('maria@exemplo.com')").waitFor(fast);
+  await page.click("#tela header a[aria-label='Voltar']");
+  await page.locator("#tela ul[aria-label='Usuários'] >> text=maria@exemplo.com").waitFor(fast);
   await page.unroute("**/rest/v1/**");
-  step(`telas instantâneas: 10 telas abriram com o banco atrasado 4 s (total ${Date.now() - t0} ms)`);
+  step(`telas instantâneas: 12 telas abriram com o banco atrasado 4 s (total ${Date.now() - t0} ms)`);
   await page.click("#tela header a[aria-label='Voltar']");
   await page.locator("#tela nav[aria-label='Notificações']").waitFor();
 

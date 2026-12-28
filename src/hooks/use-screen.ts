@@ -23,15 +23,17 @@ export interface ScreenState<T> {
  *
  * `name` identifica a tela (troca de tela = troca de nome). `store: false` =
  * não guarda no aparelho (ex.: busca com filtros, cujo termo é dado de saúde).
+ * `store: "memory"` = só enquanto o app está aberto (dados de outras pessoas).
  * `guard` = formulário: depois de a pessoa mexer (`touch()`), o banco não
  * troca mais nada.
  */
 export function useScreen<T>(
   name: string,
   fetcher: () => Promise<T>,
-  opts: { seed?: T; guard?: boolean; store?: boolean } = {},
+  opts: { seed?: T; guard?: boolean; store?: boolean | "memory" } = {},
 ): ScreenState<T> & { touch: () => void } {
   const store = opts.store !== false;
+  const persist = opts.store !== "memory";
   const cached = () => (store ? readScreen<T>(name) : undefined) ?? opts.seed;
   const [state, setState] = useState<{ name: string; data: T | undefined; error: string | null }>(() => ({
     name,
@@ -56,7 +58,7 @@ export function useScreen<T>(
     try {
       const fresh = await fetcherRef.current();
       if (gen !== generation.current) return; // resposta antiga: outra busca já começou
-      if (store) writeScreen(name, fresh);
+      if (store) writeScreen(name, fresh, persist);
       if (opts.guard && touched.current) return;
       setState((s) => (sameData(s.data, fresh) && s.error === null ? s : { name, data: fresh, error: null }));
     } catch (err) {
@@ -64,7 +66,7 @@ export function useScreen<T>(
       const message = err instanceof UserFacingError ? err.message : "Não foi possível carregar.";
       setState((s) => ({ ...s, error: message }));
     }
-  }, [name, opts.guard, store]);
+  }, [name, opts.guard, store, persist]);
 
   useEffect(() => {
     void refresh();
@@ -78,10 +80,10 @@ export function useScreen<T>(
 
   const update = useCallback(
     (data: T) => {
-      if (store) writeScreen(name, data);
+      if (store) writeScreen(name, data, persist);
       setState({ name, data, error: null });
     },
-    [name, store],
+    [name, store, persist],
   );
 
   return {

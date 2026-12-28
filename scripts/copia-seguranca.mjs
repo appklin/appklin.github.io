@@ -16,7 +16,8 @@ if (!URL_SB || !CHAVE) {
 
 // [tabela, coluna para ordenar (a chave primária)]. Todas as tabelas de "public" com dados que não
 // se refazem sozinhos. Ficam de fora: push_subscriptions (o aparelho se inscreve de novo ao ativar as
-// notificações) e ai_usage (só a contagem da cota diária de IA, que zera em 24 h).
+// notificações), ai_usage (só a contagem da cota diária de IA, que zera em 24 h), access_events (acessos,
+// apagados sozinhos em 90 dias) e app_admins (uma linha: basta rodar de novo o insert do schema.sql, 6g).
 // Os arquivos do Storage também não entram (áudios de até 7 MB, PDFs e fotos de exames de até 20 MB);
 // a nota escrita pela IA e a lista de arquivos de cada exame (nome, tamanho) entram.
 const TABELAS = [

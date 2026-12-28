@@ -20,6 +20,16 @@ beforeEach(() => {
   setScreenUser(null);
 });
 
+test("só na memória: não vai para o aparelho e some ao trocar de conta", () => {
+  setScreenUser("ana");
+  writeScreen("admin:usuarios", ["x"], false);
+  assert.deepEqual(readScreen("admin:usuarios"), ["x"]);
+  assert.equal(store.size, 0);
+  setScreenUser("bia");
+  setScreenUser("ana");
+  assert.equal(readScreen("admin:usuarios"), undefined);
+});
+
 test("guardado separado por conta e nada sem conta", () => {
   writeScreen("remedios", ["sem conta"]);
   assert.equal(store.size, 0, "sem usuário não guarda");

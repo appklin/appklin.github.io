@@ -2,6 +2,7 @@
 
 import { GuardedLink as Link } from "@/components/ui/guarded-link";
 import type { ReactNode } from "react";
+import { AccessTracker } from "@/components/admin/access-tracker";
 import { RequireAuth } from "@/components/auth/require-auth";
 import { BottomNav } from "@/components/bottom-nav";
 import { LockGate } from "@/components/lock/lock-gate";
@@ -20,6 +21,7 @@ export function AppShell({ title, back, action, children }: { title?: string; ba
   return (
     <RequireAuth>
       <LockGate>
+        <AccessTracker />
         <OfflineSync />
         <header className="sticky top-0 z-10 border-b border-zinc-200/70 bg-zinc-50/90 pt-[env(safe-area-inset-top)] backdrop-blur-md dark:border-zinc-800 dark:bg-zinc-950/90">
           <div className="mx-auto flex h-16 max-w-2xl items-center gap-3 px-4">

@@ -36,6 +36,17 @@ Testes: `npm test` (funções puras do site e das Edge Functions), `npm run test
 
 A cada push na `main`, os workflows publicam o site e as Edge Functions. Veja `supabase/functions/.env.example` para a lista completa de segredos das funções.
 
+## Administrador (acessos dos usuários)
+
+Em **Ajustes → Administrador → Acessos dos usuários** aparecem os usuários, os acessos e as telas
+abertas por cada um (90 dias, sem nenhum dado de saúde). Para liberar uma conta, rode no SQL Editor,
+depois do `schema.sql`, trocando o e-mail (não salve o e-mail no repositório, que é público):
+
+```sql
+insert into public.app_admins (user_id)
+select id from auth.users where email = 'SEU-EMAIL' on conflict do nothing;
+```
+
 ## Cópia de segurança (semanal)
 
 O plano grátis do Supabase não tem cópia para baixar. Todo domingo às 04:00 (Brasília) o workflow

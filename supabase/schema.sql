@@ -995,6 +995,183 @@ create trigger exams_set_updated_at
   for each row execute function public.set_updated_at();
 
 -- ---------------------------------------------------------------------
+-- 6g. Acessos (menu do administrador): quem abriu o app, quando e em que telas
+-- Só a CHAVE da tela (lista fechada), o horário e o tipo de aparelho: nunca
+-- conteúdo, id de registro, termo de busca, IP ou localização.
+-- Sem políticas: ninguém lê nem grava direto nas tabelas; só as funções abaixo.
+--
+-- Dar acesso de administrador (SQL Editor; não salve o e-mail no repositório):
+--   insert into public.app_admins (user_id)
+--   select id from auth.users where email = 'SEU-EMAIL' on conflict do nothing;
+-- Tirar: delete from public.app_admins where user_id = '<id>';
+-- ---------------------------------------------------------------------
+create table if not exists public.app_admins (
+  user_id     uuid primary key references auth.users (id) on delete cascade,
+  created_at  timestamptz not null default now()
+);
+
+create table if not exists public.access_events (
+  id          bigint generated always as identity primary key,
+  user_id     uuid not null references auth.users (id) on delete cascade,
+  -- Um acesso = o app aberto até ficar 30 min sem uso (id gerado no aparelho).
+  session_id  uuid not null,
+  screen      text not null,
+  device      text not null default 'outro',
+  installed   boolean not null default false,
+  created_at  timestamptz not null default now()
+);
+
+-- Mesma lista de SCREENS em src/lib/access.ts (há teste comparando as duas).
+alter table public.access_events drop constraint if exists access_events_screen_chk;
+alter table public.access_events add constraint access_events_screen_chk check (screen in (
+  'registros', 'registro', 'gravar', 'remedios', 'remedio', 'remedio-editar', 'pressao',
+  'exames', 'exame', 'exame-editar', 'agenda', 'compromisso', 'compromisso-editar',
+  'ajustes', 'ajustes-ia', 'acessos', 'acessos-usuario'
+));
+alter table public.access_events drop constraint if exists access_events_device_chk;
+alter table public.access_events add constraint access_events_device_chk
+  check (device in ('android', 'iphone', 'computador', 'outro'));
+
+create index if not exists access_events_user_idx on public.access_events (user_id, id desc);
+create index if not exists access_events_created_idx on public.access_events (created_at);
+
+alter table public.app_admins    enable row level security;
+alter table public.access_events enable row level security;
+revoke all on public.app_admins, public.access_events from anon, authenticated;
+grant all on public.app_admins, public.access_events to service_role;
+
+-- O usuário logado é administrador?
+create or replace function public.is_admin()
+returns boolean
+language sql
+stable
+security definer
+set search_path = ''
+as $$
+  select exists (select 1 from public.app_admins a where a.user_id = auth.uid());
+$$;
+
+revoke execute on function public.is_admin() from public, anon;
+grant execute on function public.is_admin() to authenticated;
+
+-- Registra uma tela aberta, sempre em nome de quem está logado e com a hora do
+-- servidor. Guarda 90 dias (a limpeza vai junto) e no máximo 2000 por dia por pessoa.
+create or replace function public.log_access(p_session uuid, p_screen text, p_device text, p_installed boolean)
+returns void
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_user uuid := auth.uid();
+begin
+  if v_user is null then
+    raise exception 'not authenticated' using errcode = '28000';
+  end if;
+
+  delete from public.access_events where created_at < now() - interval '90 days';
+
+  if (select count(*) from public.access_events e
+       where e.user_id = v_user and e.created_at > now() - interval '24 hours') >= 2000 then
+    return;
+  end if;
+
+  insert into public.access_events (user_id, session_id, screen, device, installed)
+  values (v_user, p_session, p_screen, coalesce(p_device, 'outro'), coalesce(p_installed, false));
+end;
+$$;
+
+revoke execute on function public.log_access(uuid, text, text, boolean) from public, anon;
+grant execute on function public.log_access(uuid, text, text, boolean) to authenticated;
+
+-- Usuários e resumo do uso (30 dias). p_user = só aquele.
+create or replace function public.admin_list_users(p_user uuid default null)
+returns table (
+  user_id uuid, email text, created_at timestamptz, last_login_at timestamptz,
+  last_access_at timestamptz, last_device text, accesses_30d integer, screens_30d integer
+)
+language plpgsql
+stable
+security definer
+set search_path = ''
+as $$
+begin
+  if not public.is_admin() then
+    raise exception 'not allowed' using errcode = '42501';
+  end if;
+
+  return query
+  select u.id, u.email::text, u.created_at, u.last_sign_in_at,
+         l.created_at, l.device, coalesce(s.accesses, 0), coalesce(s.screens, 0)
+    from auth.users u
+    left join lateral (
+      select e.created_at, e.device from public.access_events e
+       where e.user_id = u.id order by e.id desc limit 1
+    ) l on true
+    left join lateral (
+      select count(distinct e.session_id)::integer as accesses, count(*)::integer as screens
+        from public.access_events e
+       where e.user_id = u.id and e.created_at > now() - interval '30 days'
+    ) s on true
+   where p_user is null or u.id = p_user
+   order by l.created_at desc nulls last, u.created_at desc;
+end;
+$$;
+
+revoke execute on function public.admin_list_users(uuid) from public, anon;
+grant execute on function public.admin_list_users(uuid) to authenticated;
+
+-- Navegação de um usuário, da mais recente para a mais antiga (p_before = continuar dali).
+create or replace function public.admin_user_events(p_user uuid, p_before bigint default null, p_limit integer default 300)
+returns table (id bigint, session_id uuid, screen text, device text, installed boolean, created_at timestamptz)
+language plpgsql
+stable
+security definer
+set search_path = ''
+as $$
+begin
+  if not public.is_admin() then
+    raise exception 'not allowed' using errcode = '42501';
+  end if;
+
+  return query
+  select e.id, e.session_id, e.screen, e.device, e.installed, e.created_at
+    from public.access_events e
+   where e.user_id = p_user and (p_before is null or e.id < p_before)
+   order by e.id desc
+   limit least(greatest(coalesce(p_limit, 300), 1), 500);
+end;
+$$;
+
+revoke execute on function public.admin_user_events(uuid, bigint, integer) from public, anon;
+grant execute on function public.admin_user_events(uuid, bigint, integer) to authenticated;
+
+-- Telas mais abertas por um usuário (30 dias).
+create or replace function public.admin_user_screens(p_user uuid)
+returns table (screen text, opens integer)
+language plpgsql
+stable
+security definer
+set search_path = ''
+as $$
+begin
+  if not public.is_admin() then
+    raise exception 'not allowed' using errcode = '42501';
+  end if;
+
+  return query
+  select e.screen, count(*)::integer
+    from public.access_events e
+   where e.user_id = p_user and e.created_at > now() - interval '30 days'
+   group by e.screen
+   order by 2 desc, 1;
+end;
+$$;
+
+revoke execute on function public.admin_user_screens(uuid) from public, anon;
+grant execute on function public.admin_user_screens(uuid) to authenticated;
+
+-- ---------------------------------------------------------------------
 -- 7. Row Level Security
 -- ---------------------------------------------------------------------
 alter table public.profiles            enable row level security;

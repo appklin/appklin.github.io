@@ -40,10 +40,12 @@ export function readScreen<T>(name: string): T | undefined {
   }
 }
 
-export function writeScreen<T>(name: string, value: T) {
+/** `persist: false` = só na memória (ex.: dados de outras pessoas, no menu do administrador). */
+export function writeScreen<T>(name: string, value: T, persist = true) {
   const key = keyOf(name);
   if (!key) return;
   memory.set(key, value);
+  if (!persist) return;
   try {
     const raw = JSON.stringify(value);
     if (raw.length <= MAX_PERSIST) localStorage.setItem(key, raw);
